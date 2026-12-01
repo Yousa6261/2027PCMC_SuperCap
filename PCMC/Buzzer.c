@@ -28,7 +28,7 @@ typedef struct {
 /* 单条音效完整属性：音符序列 + 抢占优先级 + 最低音量占空比下限（0 = 跟随 buzzer_vol_pct） */
 typedef struct {
     const Buzzer_Note_t *seq;
-    uint8_t              prio;
+    Buzzer_Prio_t        prio;
     uint8_t              min_vol_pct;
 } Buzzer_Desc_t;
 
@@ -133,8 +133,8 @@ static const Buzzer_Note_t seq_vin_ov[] = {
 };
 
 /* ---- 一级：致命锁死 ---- */
-/* 未注册 UID / 零点自检失败 (fault == 7)：低沉三平音“嘟-嘟-嘟” */
-static const Buzzer_Note_t seq_uid_lock[] = {
+/* 自检未过锁死 (FAULT_UID_UNREG / FAULT_ZERO_OFFSET)：低沉三平音“嘟-嘟-嘟” */
+static const Buzzer_Note_t seq_self_lock[] = {
     { 1600U, 140U },
     {    0U, 100U },
     { 1600U, 140U },
@@ -178,26 +178,26 @@ static const Buzzer_Note_t seq_cap_short[] = {
 
 /* 音效属性表（下标严格对应 Buzzer_Tone_t） */
 static const Buzzer_Desc_t buzzer_desc[BUZZ_TONE_COUNT] = {
-    [BUZZ_NONE]      = { NULL,          0U,  0U },
+    [BUZZ_NONE]      = { NULL,          BUZZ_PRIO_NONE,    0U },
     /* 四级：日常提示音（跟随 buzzer_vol_pct） */
-    [BUZZ_BOOT]      = { seq_boot,      1U,  0U },
-    [BUZZ_CHARGE]    = { seq_charge,    1U,  0U },
-    [BUZZ_DISCHARGE] = { seq_discharge, 1U,  0U },
+    [BUZZ_BOOT]      = { seq_boot,      BUZZ_PRIO_INFO,    0U },
+    [BUZZ_CHARGE]    = { seq_charge,    BUZZ_PRIO_INFO,    0U },
+    [BUZZ_DISCHARGE] = { seq_discharge, BUZZ_PRIO_INFO,    0U },
     /* 三级：运行提醒 */
-    [BUZZ_RECOVER]   = { seq_recover,   2U, 20U },
-    [BUZZ_LOW_SOC]   = { seq_low_soc,   2U, 25U },
-    [BUZZ_BUF_LOW]   = { seq_buf_low,   2U, 30U },
-    [BUZZ_CAN_LOST]  = { seq_can_lost,  2U, 30U },
+    [BUZZ_RECOVER]   = { seq_recover,   BUZZ_PRIO_NOTICE, 20U },
+    [BUZZ_LOW_SOC]   = { seq_low_soc,   BUZZ_PRIO_NOTICE, 25U },
+    [BUZZ_BUF_LOW]   = { seq_buf_low,   BUZZ_PRIO_NOTICE, 30U },
+    [BUZZ_CAN_LOST]  = { seq_can_lost,  BUZZ_PRIO_NOTICE, 30U },
     /* 二级：可恢复保护 */
-    [BUZZ_DENY]      = { seq_deny,      3U, 25U },
-    [BUZZ_VIN_UV]    = { seq_vin_uv,    3U, 30U },
-    [BUZZ_HW_WARN]   = { seq_hw_warn,   3U, 40U },
-    [BUZZ_VIN_OV]    = { seq_vin_ov,    3U, 45U },
+    [BUZZ_DENY]      = { seq_deny,      BUZZ_PRIO_WARN,   25U },
+    [BUZZ_VIN_UV]    = { seq_vin_uv,    BUZZ_PRIO_WARN,   30U },
+    [BUZZ_HW_WARN]   = { seq_hw_warn,   BUZZ_PRIO_WARN,   40U },
+    [BUZZ_VIN_OV]    = { seq_vin_ov,    BUZZ_PRIO_WARN,   45U },
     /* 一级：致命锁死 */
-    [BUZZ_UID_LOCK]  = { seq_uid_lock,  4U, 30U },
-    [BUZZ_HW_LOCK]   = { seq_hw_lock,   4U, 50U },
-    [BUZZ_CAP_DISC]  = { seq_cap_disc,  4U, 50U },
-    [BUZZ_CAP_SHORT] = { seq_cap_short, 4U, 50U }
+    [BUZZ_SELF_LOCK] = { seq_self_lock, BUZZ_PRIO_FATAL,  30U },
+    [BUZZ_HW_LOCK]   = { seq_hw_lock,   BUZZ_PRIO_FATAL,  50U },
+    [BUZZ_CAP_DISC]  = { seq_cap_disc,  BUZZ_PRIO_FATAL,  50U },
+    [BUZZ_CAP_SHORT] = { seq_cap_short, BUZZ_PRIO_FATAL,  50U }
 };
 
 /* ======================================================================
@@ -214,12 +214,12 @@ volatile Buzzer_PwrState_t buzzer_pwr_state   = BUZZ_PWR_IDLE;
 static volatile Buzzer_Tone_t pending_tone = BUZZ_NONE;
 static const Buzzer_Note_t   *cur_seq      = NULL;
 static uint8_t                cur_idx      = 0U;
-static uint8_t                cur_prio     = 0U;
+static Buzzer_Prio_t          cur_prio     = BUZZ_PRIO_NONE;
 static uint8_t                cur_min_vol  = 0U;
 static uint16_t               note_rem_ms  = 0U;
 
 /* 系统状态边沿监测 */
-static uint8_t           last_fault           = 0U;
+static SysFault_t        last_fault           = FAULT_NONE;
 static SysState_t        last_sys_state       = SYS_INIT;
 static uint8_t           had_fault_to_recover = 0U;
 static uint16_t          fault_rep_ms         = 0U;
@@ -236,35 +236,47 @@ static uint16_t          buf_low_cnt_ms       = 0U;
 static Buzzer_PwrState_t cand_state           = BUZZ_PWR_IDLE;
 static uint16_t          cand_cnt_ms          = 0U;
 
-static uint8_t Buzzer_GetPrio(Buzzer_Tone_t tone)
+static Buzzer_Prio_t Buzzer_GetPrio(Buzzer_Tone_t tone)
 {
-    if (tone >= BUZZ_TONE_COUNT) return 0U;
+    if (tone >= BUZZ_TONE_COUNT) return BUZZ_PRIO_NONE;
     return buzzer_desc[tone].prio;
 }
 
 /* 故障码 + 状态机 → 对应告警音效 */
-static Buzzer_Tone_t Buzzer_FaultToTone(uint8_t flt, SysState_t st)
+static Buzzer_Tone_t Buzzer_FaultToTone(SysFault_t flt, SysState_t st)
 {
     switch (flt)
     {
-        case 1U: return (st == SYS_FAULT_LOCK) ? BUZZ_HW_LOCK : BUZZ_HW_WARN;
-        case 2U: return BUZZ_CAP_SHORT;
-        case 3U: return BUZZ_DENY;
-        case 4U: return BUZZ_VIN_UV;
-        case 5U: return BUZZ_VIN_OV;
-        case 6U: return BUZZ_CAP_DISC;
-        case 7U: return BUZZ_UID_LOCK;
-        default: return BUZZ_NONE;
+        case FAULT_HW_HRTIM:    return (st == SYS_FAULT_LOCK) ? BUZZ_HW_LOCK : BUZZ_HW_WARN;
+        case FAULT_CAP_SHORT:   return BUZZ_CAP_SHORT;
+        case FAULT_CAP_LOW_V:   return BUZZ_DENY;
+        case FAULT_VIN_UV:      return BUZZ_VIN_UV;
+        case FAULT_VIN_OV:      return BUZZ_VIN_OV;
+        case FAULT_CAP_DISC:    return BUZZ_CAP_DISC;
+        case FAULT_UID_UNREG:
+        case FAULT_ZERO_OFFSET: return BUZZ_SELF_LOCK;
+        case FAULT_NONE:
+        default:                return BUZZ_NONE;
     }
 }
 
 /* 仅锁死态需要周期复报，返回播完后的静音等待时间 (ms)；0 表示仅报一次 */
-static uint16_t Buzzer_FaultRepeatMs(uint8_t flt, SysState_t st)
+static uint16_t Buzzer_FaultRepeatMs(SysFault_t flt, SysState_t st)
 {
     if (st != SYS_FAULT_LOCK) return 0U;
-    if (flt == 7U) return BUZZER_UID_REPEAT_MS;
-    if (flt == 1U || flt == 2U || flt == 6U) return BUZZER_LOCK_REPEAT_MS;
-    return 0U;
+    switch (flt)
+    {
+        case FAULT_UID_UNREG:
+        case FAULT_ZERO_OFFSET: return BUZZER_SELF_REPEAT_MS;
+        case FAULT_HW_HRTIM:
+        case FAULT_CAP_SHORT:
+        case FAULT_CAP_DISC:    return BUZZER_LOCK_REPEAT_MS;
+        case FAULT_NONE:
+        case FAULT_CAP_LOW_V:
+        case FAULT_VIN_UV:
+        case FAULT_VIN_OV:
+        default:                return 0U;
+    }
 }
 
 /**
@@ -306,12 +318,12 @@ static void Buzzer_ApplyHw(uint16_t freq_hz, uint8_t min_vol_pct)
 
 static void Buzzer_MonitorState(void)
 {
-    const uint8_t    flt    = pwm_fault;
+    const SysFault_t flt    = pwm_fault;
     const SysState_t st     = sys_state;
     const uint8_t    online = can_comm.online;
 
     /* ---- 1. 故障码 / 锁死状态监测（一、二级最高优先级） ---- */
-    if ((flt != last_fault) || ((flt != 0U) && (st != last_sys_state)))
+    if ((flt != last_fault) || ((flt != FAULT_NONE) && (st != last_sys_state)))
     {
         Buzzer_Tone_t flt_tone = Buzzer_FaultToTone(flt, st);
         if (flt_tone != BUZZ_NONE)
@@ -320,7 +332,7 @@ static void Buzzer_MonitorState(void)
             fault_rep_ms = 0U;
         }
     }
-    else if (flt != 0U)
+    else if (flt != FAULT_NONE)
     {
         uint16_t rep_ms = Buzzer_FaultRepeatMs(flt, st);
         if ((rep_ms > 0U) && (cur_seq == NULL))
@@ -356,14 +368,14 @@ static void Buzzer_MonitorState(void)
     {
         can_ever_online = 1U;
     }
-    else if (can_ever_online && last_can_online && (flt == 0U))
+    else if (can_ever_online && last_can_online && (flt == FAULT_NONE))
     {
         Buzzer_Play(BUZZ_CAN_LOST);
     }
     last_can_online = online;
 
     /* ---- 4. 未发波或处于故障态时，复位运行期提醒与充放电状态机 ---- */
-    if (!pwm_enabled || (flt != 0U))
+    if (!pwm_enabled || (flt != FAULT_NONE))
     {
         low_soc_cnt_ms   = 0U;
         buf_low_cnt_ms   = 0U;
@@ -442,8 +454,8 @@ static void Buzzer_MonitorState(void)
         buf_low_cnt_ms = 0U;
     }
 
-    /* ---- 7. 带迟滞 + 消抖的充/放电切换判定（依据 measure[3] = I_CAP，充电为正、放电为负） ---- */
-    float             icap    = measure[3];
+    /* ---- 7. 带迟滞 + 消抖的充/放电切换判定（依据 measure[ADC_CH_ICAP]，充电为正、放电为负） ---- */
+    float             icap    = measure[ADC_CH_ICAP];
     Buzzer_PwrState_t want    = buzzer_pwr_state;
     uint16_t          need_ms = BUZZER_STATE_DEBOUNCE_MS;
 
@@ -512,7 +524,7 @@ void Buzzer_Init(void)
 {
     cur_seq              = NULL;
     cur_idx              = 0U;
-    cur_prio             = 0U;
+    cur_prio             = BUZZ_PRIO_NONE;
     cur_min_vol          = 0U;
     note_rem_ms          = 0U;
     pending_tone         = BUZZ_NONE;
@@ -545,8 +557,8 @@ void Buzzer_Init(void)
  */
 void Buzzer_Play(Buzzer_Tone_t tone)
 {
-    uint8_t prio = Buzzer_GetPrio(tone);
-    if (prio == 0U) return;
+    Buzzer_Prio_t prio = Buzzer_GetPrio(tone);
+    if (prio == BUZZ_PRIO_NONE) return;
 
     if (prio >= Buzzer_GetPrio(pending_tone))
     {
@@ -562,7 +574,7 @@ void Buzzer_Stop(void)
     pending_tone = BUZZ_NONE;
     cur_seq      = NULL;
     cur_idx      = 0U;
-    cur_prio     = 0U;
+    cur_prio     = BUZZ_PRIO_NONE;
     cur_min_vol  = 0U;
     note_rem_ms  = 0U;
     Buzzer_ApplyHw(0U, 0U);
@@ -631,7 +643,7 @@ void Buzzer_Tick_1ms(void)
     {
         cur_seq     = NULL;
         cur_idx     = 0U;
-        cur_prio    = 0U;
+        cur_prio    = BUZZ_PRIO_NONE;
         cur_min_vol = 0U;
         note_rem_ms = 0U;
         Buzzer_ApplyHw(0U, 0U);

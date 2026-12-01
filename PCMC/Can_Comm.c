@@ -155,11 +155,11 @@ static void CanComm_SendTelemetry(void)
     int16_t  pch_c   = CanComm_ToI16x10(p_raw - p_loss);
     uint16_t avail_c = CanComm_ToU16x10(pwr_est.p_avail_w);
 
-    uint8_t status = (uint8_t)(pwm_fault & 0x0FU);
-    if (pwm_enabled)                          status |= (1U << 4U);
-    if (can_comm.online)                      status |= (1U << 5U);
-    if (board_uid_matched)                    status |= (1U << 6U);
-    if (board_cfg->pack_id == CAP_PACK_9S60F) status |= (1U << 7U);
+    uint8_t status = (uint8_t)((uint8_t)pwm_fault & (uint8_t)CAN_ST_FAULT_MASK);
+    if (pwm_enabled)                          status |= (uint8_t)CAN_ST_RUNNING;
+    if (can_comm.online)                      status |= (uint8_t)CAN_ST_ONLINE;
+    if (board_uid_matched)                    status |= (uint8_t)CAN_ST_UID_OK;
+    if (board_cfg->pack_id == CAP_PACK_9S60F) status |= (uint8_t)CAN_ST_PACK_9S;
 
     uint8_t tx_buf[8];
 #if CAN_PROTO_V11

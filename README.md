@@ -56,7 +56,7 @@ cmake --build build/Debug
 
 ## 新板接入步骤
 
-1. 烧录固件上电（未注册新板会自动进入安全禁启状态 `pwm_fault = 7`，ADC 采样照常运行）。
+1. 烧录固件上电（未注册新板会自动进入安全禁启状态 `FAULT_UID_UNREG = 7`，ADC 采样照常运行）。
 2. 在调试器 Watch 中读取 `mcu_uid[0..2]` 与 5 路长平均码值 `raw_long[0..4]`。
 3. 在 `PCMC/Board_Config.c` 的 `board_table[]` 追加一项，填入 UID、标定系数 `cal[5]` 与配套电容组型号（`CAP_PACK_9S60F` 或 `CAP_PACK_7S3P25F`）。
 4. 如需精确回传底盘电机功率，按 `Doc/超电功率标定流程.md` 标定 `.loss` 系数并置 `valid = 1U`。

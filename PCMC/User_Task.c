@@ -32,7 +32,7 @@ float P_pid[3] = { 0.3f, 0.0005f, 0.0f };
 float V_target = 23.0f;                   /* PowerControl_Init() 内自动刷为 cap_pack->v_target */
 
 volatile SysState_t sys_state     = SYS_INIT;
-volatile uint8_t    pwm_fault     = 0U;
+volatile SysFault_t pwm_fault     = FAULT_NONE;
 volatile uint8_t    pwm_enabled   = 0U;
 volatile uint8_t    auto_start_en = 1U;   /* 上车默认自动自检启波；台架想手动启波置 0 */
 volatile uint8_t    uid_bypass_en = 0U;   /* 未注册新板默认禁启（保证 7S/9S 安全与先标定） */
@@ -52,7 +52,7 @@ static uint8_t  hw_flt_retry_cnt = 0U;
 extern volatile uint32_t Dac_start;
 
 /* 统一安全停波出口：立即关四管 PWM、复位环路状态并切换状态机 */
-static CCM_FUNC void Sys_StopPwm(uint8_t fault_code, SysState_t next_state)
+static CCM_FUNC void Sys_StopPwm(SysFault_t fault_code, SysState_t next_state)
 {
     
     HAL_HRTIM_WaveformOutputStop(&hhrtim1,
@@ -105,7 +105,7 @@ HAL_StatusTypeDef PowerControl_Init(void)
     HAL_Delay(10);
     __HAL_HRTIM_CLEAR_IT(&hhrtim1, HRTIM_IT_FLT1 | HRTIM_IT_FLT2 | HRTIM_IT_FLT3 |
                                    HRTIM_IT_FLT4 | HRTIM_IT_FLT5);
-    fault_src = 0U;
+    fault_src = HW_FLT_NONE;
 
     sys_state = SYS_INIT;
     state_ms  = 0U;
@@ -119,12 +119,12 @@ HAL_StatusTypeDef PowerControl_Init(void)
 static inline void Under_Voltage(float Voltage)
 {
     static uint16_t uvlo_cnt = 0U;
-    if (pwm_enabled && !pwm_fault && (Voltage < VIN_UVLO_TH))
+    if (pwm_enabled && (pwm_fault == FAULT_NONE) && (Voltage < VIN_UVLO_TH))
     {
         if (++uvlo_cnt >= VIN_UVLO_MS)
         {
             uvlo_cnt = 0U;
-            Sys_StopPwm(4U, SYS_FAULT_WAIT);
+            Sys_StopPwm(FAULT_VIN_UV, SYS_FAULT_WAIT);
         }
     }
     else
@@ -137,12 +137,12 @@ static inline void Under_Voltage(float Voltage)
 static inline void Over_Voltage(float Voltage)
 {
     static uint16_t ovp_cnt = 0U;
-    if (pwm_enabled && !pwm_fault && (Voltage > VIN_OVP_TH))
+    if (pwm_enabled && (pwm_fault == FAULT_NONE) && (Voltage > VIN_OVP_TH))
     {
         if (++ovp_cnt >= VIN_OVP_MS)
         {
             ovp_cnt = 0U;
-            Sys_StopPwm(5U, SYS_FAULT_WAIT);
+            Sys_StopPwm(FAULT_VIN_OV, SYS_FAULT_WAIT);
         }
     }
     else
@@ -161,10 +161,10 @@ static inline uint8_t Sys_StandbyReq(void)
 /* 1 kHz 上电自检 + 非阻塞软启波 + 故障分级恢复状态机（在 TIM6 回调调用） */
 static void Sys_StateMachine_1ms(void)
 {
-    const float vin  = measure[0];
-    const float il   = measure[2];
-    const float icap = measure[3];
-    const float vcap = measure[4];
+    const float vin  = measure[ADC_CH_VIN];
+    const float il   = measure[ADC_CH_IL];
+    const float icap = measure[ADC_CH_ICAP];
+    const float vcap = measure[ADC_CH_VCAP];
 
     switch (sys_state)
     {
@@ -177,7 +177,7 @@ static void Sys_StateMachine_1ms(void)
                 if (!board_uid_matched && !uid_bypass_en)
                 {
                     /* 未注册新板：安全停机，保留采样与 CAN 遥测方便读 UID 和校准 */
-                    pwm_fault = 7U;
+                    pwm_fault = FAULT_UID_UNREG;
                     sys_state = SYS_FAULT_LOCK;
                 }
                 else
@@ -200,7 +200,7 @@ static void Sys_StateMachine_1ms(void)
             if (!Cap_StartAllowed(vcap))
             {
                 check_ok_ms = 0U;
-                pwm_fault   = 3U;
+                pwm_fault   = FAULT_CAP_LOW_V;
                 sys_state   = SYS_FAULT_WAIT;
                 break;
             }
@@ -211,7 +211,7 @@ static void Sys_StateMachine_1ms(void)
                 check_ok_ms = 0U;
                 if (++zero_err_ms >= SYS_ZERO_ERR_MS)
                 {
-                    Sys_StopPwm(7U, SYS_FAULT_LOCK);
+                    Sys_StopPwm(FAULT_ZERO_OFFSET, SYS_FAULT_LOCK);
                 }
                 break;
             }
@@ -225,7 +225,7 @@ static void Sys_StateMachine_1ms(void)
                 {
                     __HAL_HRTIM_CLEAR_IT(&hhrtim1, HRTIM_IT_FLT1 | HRTIM_IT_FLT2 | HRTIM_IT_FLT3 |
                                                    HRTIM_IT_FLT4 | HRTIM_IT_FLT5);
-                    fault_src = 0U;
+                    fault_src = HW_FLT_NONE;
                     PID_Reset(&P_loop);
                     PwrLim_Reset();
                     Cap_ResetDisconnect(Cap_GetOCV(vcap, icap));
@@ -265,7 +265,7 @@ static void Sys_StateMachine_1ms(void)
             /* 主控下发待机命令或调试待机开关：无报错和平停波 */
             if (Sys_StandbyReq())
             {
-                Sys_StopPwm(0U, SYS_SELF_CHECK);
+                Sys_StopPwm(FAULT_NONE, SYS_SELF_CHECK);
                 break;
             }
 
@@ -281,11 +281,11 @@ static void Sys_StateMachine_1ms(void)
                 hw_flt_retry_cnt++;
                 if (hw_flt_retry_cnt <= SYS_HW_FLT_MAX_RETRY)
                 {
-                    Sys_StopPwm(1U, SYS_FAULT_WAIT);
+                    Sys_StopPwm(FAULT_HW_HRTIM, SYS_FAULT_WAIT);
                 }
                 else
                 {
-                    Sys_StopPwm(1U, SYS_FAULT_LOCK);
+                    Sys_StopPwm(FAULT_HW_HRTIM, SYS_FAULT_LOCK);
                 }
                 break;
             }
@@ -293,7 +293,7 @@ static void Sys_StateMachine_1ms(void)
             /* 电容组断连检测（5 ms V_OCV 突变 / 放电骤塌 → 立即锁死防拉弧） */
             if (Cap_CheckDisconnect_1ms(vcap, icap, P_loop.OUT))
             {
-                Sys_StopPwm(6U, SYS_FAULT_LOCK);
+                Sys_StopPwm(FAULT_CAP_DISC, SYS_FAULT_LOCK);
                 break;
             }
 
@@ -309,14 +309,14 @@ static void Sys_StateMachine_1ms(void)
             break;
 
         case SYS_FAULT_WAIT:
-            if (pwm_fault == 4U || pwm_fault == 5U)
+            if (pwm_fault == FAULT_VIN_UV || pwm_fault == FAULT_VIN_OV)
             {
                 /* 欠压 / 过压：等 V_IN 稳定回到 [19.0, 26.5 V] 连续 400 ms 后自动重检启波 */
                 if ((vin >= VIN_RECOVER_MIN) && (vin <= VIN_RECOVER_MAX))
                 {
                     if (++recover_ms >= SYS_RECOVER_HOLD_MS)
                     {
-                        pwm_fault   = 0U;
+                        pwm_fault   = FAULT_NONE;
                         recover_ms  = 0U;
                         check_ok_ms = 0U;
                         sys_state   = SYS_SELF_CHECK;
@@ -327,14 +327,14 @@ static void Sys_StateMachine_1ms(void)
                     recover_ms = 0U;
                 }
             }
-            else if (pwm_fault == 3U)
+            else if (pwm_fault == FAULT_CAP_LOW_V)
             {
                 /* 电容低压禁启：一旦被预充到 ≥ 3.2 V（或台架关 cap_guard_en）自动恢复 */
                 if (!cap_guard_en || (vcap >= cap_pack->v_start_min + 0.2f))
                 {
                     if (++recover_ms >= 200U)
                     {
-                        pwm_fault   = 0U;
+                        pwm_fault   = FAULT_NONE;
                         recover_ms  = 0U;
                         check_ok_ms = 0U;
                         sys_state   = SYS_SELF_CHECK;
@@ -345,14 +345,14 @@ static void Sys_StateMachine_1ms(void)
                     recover_ms = 0U;
                 }
             }
-            else if (pwm_fault == 1U)
+            else if (pwm_fault == FAULT_HW_HRTIM)
             {
                 /* 硬件 FLT 冷却 1 s 且母线正常后允许限次重试 */
                 if ((vin >= VIN_RECOVER_MIN) && (vin <= VIN_RECOVER_MAX))
                 {
                     if (++recover_ms >= SYS_HW_FLT_COOL_MS)
                     {
-                        pwm_fault   = 0U;
+                        pwm_fault   = FAULT_NONE;
                         recover_ms  = 0U;
                         check_ok_ms = 0U;
                         sys_state   = SYS_SELF_CHECK;
@@ -369,10 +369,10 @@ static void Sys_StateMachine_1ms(void)
             /* 致命故障锁死；仅接受主控 CAN 清故障命令（未注册 UID 除非开 uid_bypass_en 否则仍禁启） */
             if (CanComm_ConsumeClearReq())
             {
-                if ((pwm_fault != 7U) || board_uid_matched || uid_bypass_en)
+                if ((pwm_fault != FAULT_UID_UNREG) || board_uid_matched || uid_bypass_en)
                 {
                     hw_flt_retry_cnt = 0U;
-                    pwm_fault        = 0U;
+                    pwm_fault        = FAULT_NONE;
                     check_ok_ms      = 0U;
                     zero_err_ms      = 0U;
                     sys_state        = SYS_SELF_CHECK;
@@ -381,7 +381,7 @@ static void Sys_StateMachine_1ms(void)
             break;
 
         default:
-            Sys_StopPwm(7U, SYS_FAULT_LOCK);
+            Sys_StopPwm(FAULT_ZERO_OFFSET, SYS_FAULT_LOCK);
             break;
     }
 }
@@ -395,26 +395,26 @@ CCM_FUNC void HAL_HRTIM_RegistersUpdateCallback(HRTIM_HandleTypeDef *hhrtim, uin
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
     ADC_Sample();
 
-    /* 未发波时：刷新软启动基准与 V_OCV（确保待机/故障态 CAN 回传的 SOC% 依然准确） */
+    /* 未发波时：刷新软启动基准与 V_OCV（确保待机/故障态 CAN 回传的可用能量依然准确） */
     if (!pwm_enabled || (sys_state != SYS_RUN))
     {
-        v_ref_now    = clampf(measure[4], 0.0f, cap_pack->v_cap_max);
-        cap_st.v_ocv = Cap_GetOCV(measure[4], measure[3]);
+        v_ref_now    = clampf(measure[ADC_CH_VCAP], 0.0f, cap_pack->v_cap_max);
+        cap_st.v_ocv = Cap_GetOCV(measure[ADC_CH_VCAP], measure[ADC_CH_ICAP]);
         PwrLim_Reset();
         HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
         return;
     }
 
-    if (Dac_start && !pwm_fault)
+    if (Dac_start && (pwm_fault == FAULT_NONE))
     {
-        const float vin  = measure[0];
-        const float vcap = measure[4];
-        const float icap = measure[3];
+        const float vin  = measure[ADC_CH_VIN];
+        const float vcap = measure[ADC_CH_VCAP];
+        const float icap = measure[ADC_CH_ICAP];
 
         /* 0. 电容侧软件短路保护（触发立即关波并永久锁死） */
         if (Cap_CheckShort(vcap, icap))
         {
-            Sys_StopPwm(2U, SYS_FAULT_LOCK);
+            Sys_StopPwm(FAULT_CAP_SHORT, SYS_FAULT_LOCK);
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
             return;
         }
@@ -424,7 +424,7 @@ CCM_FUNC void HAL_HRTIM_RegistersUpdateCallback(HRTIM_HandleTypeDef *hhrtim, uin
         if (PCMC_UpdateMode(vin, vcap))
         {
             float g_new   = PCMC_Gain(pcmc_mode, vin, vcap);
-            P_loop.OUT    = clampf(measure[3] * g_new, -I_max, I_max);
+            P_loop.OUT    = clampf(measure[ADC_CH_ICAP] * g_new, -I_max, I_max);
             dac_step_auto = PCMC_CalcStep(pcmc_mode, vin, vcap);
         }
 
@@ -441,7 +441,7 @@ CCM_FUNC void HAL_HRTIM_RegistersUpdateCallback(HRTIM_HandleTypeDef *hhrtim, uin
         float g     = PCMC_Gain(pcmc_mode, vin, vcap);
         float v_err = (v_ref_now - vcap) * g;
 
-        float i_cap_pwr = PwrLim_Update(vin, measure[1], vcap, P_loop.OUT / g, cap_st.i_dis_max);
+        float i_cap_pwr = PwrLim_Update(vin, measure[ADC_CH_IBAT], vcap, P_loop.OUT / g, cap_st.i_dis_max);
         float i_cap_hi  = (i_cap_pwr < cap_st.i_chg_max) ? i_cap_pwr : cap_st.i_chg_max;
         float i_hi      = clampf(i_cap_hi * g, -I_max, I_max);
         float i_lo      = (i_hi < I_min) ? i_hi : I_min;
@@ -464,9 +464,9 @@ CCM_FUNC void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     {
         Sys_StateMachine_1ms();
 
-        if (sys_state == SYS_RUN && !pwm_fault)
+        if (sys_state == SYS_RUN && (pwm_fault == FAULT_NONE))
         {
-            dac_step_auto = PCMC_CalcStep(pcmc_mode, measure[0], measure[4]);
+            dac_step_auto = PCMC_CalcStep(pcmc_mode, measure[ADC_CH_VIN], measure[ADC_CH_VCAP]);
         }
 
         PwrEst_Tick_1ms();                    /* 先更新损耗、可用功率与能量，再由 CAN 打包回传 */
@@ -483,9 +483,9 @@ CCM_FUNC void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 }
 
 /* ---------------- HRTIM 硬件故障源记录（ADC AWD → EEV1~5 → FAULT1~5） ---------------- */
-volatile uint32_t fault_src = 0U;
-void HAL_HRTIM_Fault1Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= 0x01U; }  /* V_IN 越限 */
-void HAL_HRTIM_Fault2Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= 0x02U; }  /* I_BAT 越限 */
-void HAL_HRTIM_Fault3Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= 0x04U; }  /* I_L 越限 */
-void HAL_HRTIM_Fault4Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= 0x08U; }  /* V_CAP 硬件过压（按 UID 动态设定） */
-void HAL_HRTIM_Fault5Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= 0x10U; }  /* I_CAP 越限 */
+volatile uint32_t fault_src = HW_FLT_NONE;
+void HAL_HRTIM_Fault1Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= HW_FLT_VIN;  }  /* V_IN 越限 */
+void HAL_HRTIM_Fault2Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= HW_FLT_IBAT; }  /* I_BAT 越限 */
+void HAL_HRTIM_Fault3Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= HW_FLT_IL;   }  /* I_L 越限 */
+void HAL_HRTIM_Fault4Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= HW_FLT_VCAP; }  /* V_CAP 硬件过压（按 UID 动态设定） */
+void HAL_HRTIM_Fault5Callback(HRTIM_HandleTypeDef *h) { (void)h; fault_src |= HW_FLT_ICAP; }  /* I_CAP 越限 */

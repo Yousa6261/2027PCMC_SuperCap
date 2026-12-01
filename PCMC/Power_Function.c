@@ -16,7 +16,6 @@
 #include "hrtim.h"
 #include "opamp.h"
 #include <math.h>
-#include "Board_Config.h"
 /* ======================================================================
  *                          1. ADC 采样与标定
  * ====================================================================== */
@@ -32,13 +31,13 @@ volatile struct Parameter Sampling = {0};
 
 /* 线性标定系数：物理量 = k × 原始ADC码 + b（可用 raw_long[] 配合万用表回归标定） */
 typedef struct { float k, b; } Cal_t;
-CCM_DATA Cal_t cal[5] =
+CCM_DATA Cal_t cal[ADC_CH_COUNT] =
 {
-    {  0.0077844f,   0.15454f },   /* [0] V_IN  */
-    { -0.0135568f,  27.662f   },   /* [1] I_BAT（硬件反相） */
-    {  0.013581f,  -27.7126f  },   /* [2] I_L   */
-    { -0.013691f,   27.9615f  },   /* [3] I_CAP（硬件反相） */
-    {  0.0077844f,   0.08854f },   /* [4] V_CAP */
+    [ADC_CH_VIN]  = {  0.0077844f,   0.15454f },   /* V_IN  */
+    [ADC_CH_IBAT] = { -0.0135568f,  27.662f   },   /* I_BAT（硬件反相） */
+    [ADC_CH_IL]   = {  0.013581f,  -27.7126f  },   /* I_L   */
+    [ADC_CH_ICAP] = { -0.013691f,   27.9615f  },   /* I_CAP（硬件反相） */
+    [ADC_CH_VCAP] = {  0.0077844f,   0.08854f },   /* V_CAP */
 };
 static CCM_DATA float pcmc_dac_zero_rt   = PCMC_DAC_ZERO_CODE;
 static CCM_DATA float pcmc_ibias_rt      = PCMC_IBIAS_A;
@@ -63,8 +62,8 @@ HAL_StatusTypeDef ADC_Init(void)
     while (HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED) != HAL_OK) {}
     while (HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED) != HAL_OK) {}
     HAL_Delay(10);
-        /* 从 UID 匹配到的 Board_Config 加载本板 5 路标定系数、DAC 零偏与电容过压参数 */
-    for (int ch = 0; ch < 5; ch++)
+    /* 从 UID 匹配到的 Board_Config 加载本板 5 路标定系数、DAC 零偏与电容过压参数 */
+    for (int ch = 0; ch < (int)ADC_CH_COUNT; ch++)
     {
         cal[ch].k = board_cfg->cal[ch].k;
         cal[ch].b = board_cfg->cal[ch].b;
@@ -95,10 +94,10 @@ HAL_StatusTypeDef ADC_Init(void)
 
 
 
-volatile float raw4[5];              /* 4 点平均原始码（68 kHz 更新） */
-CCM_BSS volatile float measure[5];   /* 低通后的五路物理量（控制环使用） */
-volatile float raw_long[5];          /* 4096 点长平均原始码（约 15 ms 更新，用于标定拟合） */
-static uint32_t acc[5], acc_n;
+volatile float raw4[ADC_CH_COUNT];              /* 4 点平均原始码（68 kHz 更新） */
+CCM_BSS volatile float measure[ADC_CH_COUNT];   /* 低通后的五路物理量（控制环使用） */
+volatile float raw_long[ADC_CH_COUNT];          /* 4096 点长平均原始码（约 15 ms 更新，用于标定拟合） */
+static uint32_t acc[ADC_CH_COUNT], acc_n;
 
 /* 底盘功率累加器：68 kHz 中断里累加，CAN 发送时取平均并清零（两处同为 NVIC (1,0)，不会互相打断） */
 static CCM_BSS float    pch_acc;
@@ -121,17 +120,17 @@ float ADC_TakeChassisAvg(void)
  */
 CCM_FUNC void ADC_Sample(void)
 {
-    uint32_t s[5] = {0};
+    uint32_t s[ADC_CH_COUNT] = {0};
     for (int i = 0; i < Master_Count; i++)
     {
-        s[0] += hadc1_DMA[i][0];
-        s[1] += hadc1_DMA[i][1];
-        s[2] += hadc1_DMA[i][2];
-        s[3] += hadc2_DMA[i][0];
-        s[4] += hadc2_DMA[i][1];
+        s[ADC_CH_VIN]  += hadc1_DMA[i][0];
+        s[ADC_CH_IBAT] += hadc1_DMA[i][1];
+        s[ADC_CH_IL]   += hadc1_DMA[i][2];
+        s[ADC_CH_ICAP] += hadc2_DMA[i][0];
+        s[ADC_CH_VCAP] += hadc2_DMA[i][1];
     }
 
-    for (int ch = 0; ch < 5; ch++)
+    for (int ch = 0; ch < (int)ADC_CH_COUNT; ch++)
     {
         raw4[ch]     = s[ch] * (1.0f / Master_Count);
         float x      = cal[ch].k * raw4[ch] + cal[ch].b;
@@ -142,7 +141,7 @@ CCM_FUNC void ADC_Sample(void)
     /* 每 1024 × 4 = 4096 次采样更新一次长平均，方便标定读取 */
     if (++acc_n >= 1024U)
     {
-        for (int ch = 0; ch < 5; ch++)
+        for (int ch = 0; ch < (int)ADC_CH_COUNT; ch++)
         {
             raw_long[ch] = acc[ch] * (1.0f / 4096.0f);
             acc[ch] = 0U;
@@ -150,13 +149,13 @@ CCM_FUNC void ADC_Sample(void)
         acc_n = 0U;
     }
 
-    Sampling.Vin   = measure[0];
-    Sampling.I_bat = measure[1];
-    Sampling.Il    = measure[2];
-    Sampling.I_cap = measure[3];
-    Sampling.Vcap  = measure[4];
-    Sampling.P_In  = measure[0] * measure[1];
-    Sampling.P_Cap = measure[3] * measure[4];
+    Sampling.Vin   = measure[ADC_CH_VIN];
+    Sampling.I_bat = measure[ADC_CH_IBAT];
+    Sampling.Il    = measure[ADC_CH_IL];
+    Sampling.I_cap = measure[ADC_CH_ICAP];
+    Sampling.Vcap  = measure[ADC_CH_VCAP];
+    Sampling.P_In  = measure[ADC_CH_VIN]  * measure[ADC_CH_IBAT];
+    Sampling.P_Cap = measure[ADC_CH_ICAP] * measure[ADC_CH_VCAP];
     /* 底盘功率 = 总输入 − 超电电容侧功率：包含超电变换器损耗，比电机实际功率略大（偏保守） */
     Sampling.P_Chassis = Sampling.P_In - Sampling.P_Cap;
 

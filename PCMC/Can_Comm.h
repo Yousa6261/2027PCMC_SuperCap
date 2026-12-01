@@ -63,6 +63,15 @@ typedef enum {
     CAN_CTRL_CLEAR_FAULT = 3U    /* 清除锁死故障（边沿触发） */
 } CanCtrlMode_t;
 
+/* ---------------- 回传帧状态字（v1.1 Byte[2]）位定义 ---------------- */
+typedef enum {
+    CAN_ST_FAULT_MASK = 0x0FU,       /* bit0~3：故障码 SysFault_t（0~15） */
+    CAN_ST_RUNNING    = (1U << 4U),  /* bit4：1 = 正在闭环发波 */
+    CAN_ST_ONLINE     = (1U << 5U),  /* bit5：1 = 超电认为 CAN 在线 */
+    CAN_ST_UID_OK     = (1U << 6U),  /* bit6：1 = 板卡 UID 已注册 */
+    CAN_ST_PACK_9S    = (1U << 7U)   /* bit7：1 = 9S60F，0 = 7S3P25F */
+} CanStatusBit_t;
+
 /* ---------------- CAN 实时状态（调试器可直接 Watch） ---------------- */
 typedef struct {
     float         p_set_cmd;      /* 主控最新下发的上限功率 Pl (W)，已限幅 */

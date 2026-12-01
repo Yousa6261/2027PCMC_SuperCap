@@ -140,7 +140,7 @@ int main(void)
     else
         HAL_GPIO_WritePin(LED_YELLOW_GPIO_Port, LED_YELLOW_Pin, GPIO_PIN_RESET);
 
-    if (pwm_fault != 0U)
+    if (pwm_fault != FAULT_NONE)
         HAL_GPIO_TogglePin(LED_RED_GPIO_Port, LED_RED_Pin);
     else
         HAL_GPIO_WritePin(LED_RED_GPIO_Port, LED_RED_Pin, GPIO_PIN_RESET);

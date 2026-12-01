@@ -47,13 +47,13 @@ static uint8_t  esr_hold_ms  = 0U;
  * @param  bb      0 = Buck 系数；1 = BB / Boost 系数
  * @param  pwm_on  0 = 停波，只计本板静态自耗
  */
-static float Loss_Eval(const LossModel_t *m, float il, uint8_t bb, uint8_t pwm_on)
+static float Loss_Eval(const LossModel_t *m, float il, LossMode_t mode, uint8_t pwm_on)
 {
     float p = m->p_board_w;
     if (!pwm_on) return p;
 
-    const LossCoef_t *cc = &m->c[LOSS_CHG][bb];
-    const LossCoef_t *cd = &m->c[LOSS_DIS][bb];
+    const LossCoef_t *cc = &m->c[LOSS_CHG][mode];
+    const LossCoef_t *cd = &m->c[LOSS_DIS][mode];
     float a  = fabsf(il);
     float lc = cc->a0 + a * (cc->a1 + a * cc->a2);
     float ld = cd->a0 + a * (cd->a1 + a * cd->a2);
@@ -65,9 +65,9 @@ static float Loss_Eval(const LossModel_t *m, float il, uint8_t bb, uint8_t pwm_o
 }
 
 /* 只算变换器部分（不含本板静态自耗） */
-static float Loss_Conv(const LossModel_t *m, float il, uint8_t bb)
+static float Loss_Conv(const LossModel_t *m, float il, LossMode_t mode)
 {
-    float l = Loss_Eval(m, il, bb, 1U) - m->p_board_w;
+    float l = Loss_Eval(m, il, mode, 1U) - m->p_board_w;
     return (l > 0.0f) ? l : 0.0f;
 }
 
@@ -305,11 +305,11 @@ void PwrEst_Init(void)
 
 void PwrEst_Tick_1ms(void)
 {
-    const float vin  = measure[0];
-    const float ibat = measure[1];
-    const float il   = measure[2];
-    const float icap = measure[3];
-    const float vcap = measure[4];
+    const float vin  = measure[ADC_CH_VIN];
+    const float ibat = measure[ADC_CH_IBAT];
+    const float il   = measure[ADC_CH_IL];
+    const float icap = measure[ADC_CH_ICAP];
+    const float vcap = measure[ADC_CH_VCAP];
     const float pin  = Sampling.P_In;
     const float pcap = Sampling.P_Cap;
     const float d    = pin - pcap;

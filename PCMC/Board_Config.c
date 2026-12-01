@@ -57,11 +57,11 @@ static const BoardProfile_t board_fallback_profile =
     .uid              = { 0x00000000U, 0x00000000U, 0x00000000U },
     .name             = "UNREGISTERED_SAFE_7S",
     .cal              = {
-        {  0.0077844f,   0.15454f },   /* [0] V_IN  */
-        { -0.0135568f,  27.662f   },   /* [1] I_BAT（硬件反相） */
-        {  0.013581f,  -27.7126f  },   /* [2] I_L   */
-        { -0.013691f,   27.9615f  },   /* [3] I_CAP（硬件反相） */
-        {  0.0077844f,   0.08854f },   /* [4] V_CAP */
+        [ADC_CH_VIN]  = {  0.0077844f,   0.15454f },   /* V_IN  */
+        [ADC_CH_IBAT] = { -0.0135568f,  27.662f   },   /* I_BAT（硬件反相） */
+        [ADC_CH_IL]   = {  0.013581f,  -27.7126f  },   /* I_L   */
+        [ADC_CH_ICAP] = { -0.013691f,   27.9615f  },   /* I_CAP（硬件反相） */
+        [ADC_CH_VCAP] = {  0.0077844f,   0.08854f },   /* V_CAP */
     },
     .dac_zero_code    = 2041.5f,
     .i_bias_a         = 0.48f,
@@ -91,11 +91,11 @@ static const BoardProfile_t board_table[] =
         .uid              = { 0x00300057U, 0x56315019U, 0x20353138U },
         .name             = "Board0_TestV1_9S",
         .cal              = {
-            {  0.0077844f,   0.15454f },   /* [0] V_IN  */
-            { -0.0135568f,  27.662f   },   /* [1] I_BAT（硬件反相） */
-            {  0.013581f,  -27.7126f  },   /* [2] I_L   */
-            { -0.013691f,   27.9615f  },   /* [3] I_CAP（硬件反相） */
-            {  0.0077844f,   0.08854f },   /* [4] V_CAP */
+            [ADC_CH_VIN]  = {  0.0077844f,   0.15454f },   /* V_IN  */
+            [ADC_CH_IBAT] = { -0.0135568f,  27.662f   },   /* I_BAT（硬件反相） */
+            [ADC_CH_IL]   = {  0.013581f,  -27.7126f  },   /* I_L   */
+            [ADC_CH_ICAP] = { -0.013691f,   27.9615f  },   /* I_CAP（硬件反相） */
+            [ADC_CH_VCAP] = {  0.0077844f,   0.08854f },   /* V_CAP */
         },
         .dac_zero_code    = 2041.5f,
         .i_bias_a         = 0.48f,
@@ -199,8 +199,8 @@ void BoardCfg_Init(void)
  */
 uint32_t BoardCfg_CalcVcapAwdCode(void)
 {
-    float k = board_cfg->cal[4].k;
-    float b = board_cfg->cal[4].b;
+    float k = board_cfg->cal[ADC_CH_VCAP].k;
+    float b = board_cfg->cal[ADC_CH_VCAP].b;
     if (k < 1e-5f) return 2420U;   /* 防止异常系数除零，回退 7S 安全码值 */
 
     float raw = (cap_pack->v_hw_ovp - b) / k + 0.5f;

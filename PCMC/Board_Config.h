@@ -27,6 +27,16 @@ typedef struct {
     float b;
 } BoardCal_t;
 
+/* ---------------- 5 路 ADC 采样 / 标定通道下标 ---------------- */
+typedef enum {
+    ADC_CH_VIN   = 0U,   /* 输入母线电压 V_IN */
+    ADC_CH_IBAT  = 1U,   /* 输入总电流   I_BAT */
+    ADC_CH_IL    = 2U,   /* 电感平均电流 I_L */
+    ADC_CH_ICAP  = 3U,   /* 电容侧电流   I_CAP（充电为正） */
+    ADC_CH_VCAP  = 4U,   /* 电容端电压   V_CAP */
+    ADC_CH_COUNT = 5U
+} AdcCh_t;
+
 /* ---------------- 电容组型号枚举 ---------------- */
 typedef enum {
     CAP_PACK_7S3P25F = 0U,   /* 7 串 3 并 2.7 V 25 F（等效 10.71 F，额定 18.9 V，全程 Buck） */
@@ -38,10 +48,17 @@ typedef enum {
  * P_loss = p_board_w + (发波时) a0 + a1·|I_L| + a2·I_L²   (W)
  * 按 I_L 符号分充电 / 放电两组，按工作模式分 Buck / BB 两组（Boost 极少出现，复用 BB 系数）。
  * 系数由台架标定拟合得到（Doc/超电功率标定流程.md），会把本板电流/电压传感器误差一起吸收，所以每块板单独填。 */
-#define LOSS_CHG   0U      /* I_L > 0：向电容充电 */
-#define LOSS_DIS   1U      /* I_L < 0：电容向母线放电 */
-#define LOSS_BUCK  0U
-#define LOSS_BB    1U
+typedef enum {
+    LOSS_CHG       = 0U,   /* I_L > 0：向电容充电 */
+    LOSS_DIS       = 1U,   /* I_L < 0：电容向母线放电 */
+    LOSS_DIR_COUNT = 2U
+} LossDir_t;
+
+typedef enum {
+    LOSS_BUCK       = 0U,  /* Buck 模式 */
+    LOSS_BB         = 1U,  /* Buck-Boost / Boost 模式 */
+    LOSS_MODE_COUNT = 2U
+} LossMode_t;
 
 typedef struct {
     float a0;              /* 常数项 (W)：开关损耗、驱动损耗等 */
@@ -51,7 +68,7 @@ typedef struct {
 
 typedef struct {
     float      p_board_w;  /* 本板静态自耗 + 采样零偏 (W)：停波、空载时 P_In − P_Cap 的实测值 */
-    LossCoef_t c[2][2];    /* [LOSS_CHG / LOSS_DIS][LOSS_BUCK / LOSS_BB] */
+    LossCoef_t c[LOSS_DIR_COUNT][LOSS_MODE_COUNT];
     uint8_t    valid;      /* 0 = 未标定：不做补偿，效率按 0.95 估算（与 v1.0 行为一致） */
 } LossModel_t;
 
@@ -76,7 +93,7 @@ typedef struct {
 typedef struct {
     uint32_t     uid[3];            /* STM32G474 96 位芯片唯一 ID：{UIDw0, UIDw1, UIDw2} */
     const char  *name;              /* 板卡 / 机器人备注名 */
-    BoardCal_t   cal[5];            /* [0]V_IN  [1]I_BAT  [2]I_L  [3]I_CAP  [4]V_CAP */
+    BoardCal_t   cal[ADC_CH_COUNT]; /* 按 AdcCh_t 下标：[VIN / IBAT / IL / ICAP / VCAP] */
     float        dac_zero_code;     /* DAC4 零电流码值（默认 2041.5f） */
     float        i_bias_a;          /* DAC4 ↔ COMP5 静态零偏 (A)（默认 0.48f） */
     CapPackId_t  pack_id;           /* 配套电容组型号（CAP_PACK_9S60F 或 CAP_PACK_7S3P25F） */

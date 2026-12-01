@@ -82,7 +82,7 @@ void Cap_ResetDisconnect(float v_ocv_init)
 
 /**
  * @brief  1 kHz 电容组断连检测（在 TIM6 的 SYS_RUN 状态调用）
- * @retval 1 = 确认电容组断连，应立即关波并锁存 pwm_fault = 6；0 = 正常
+ * @retval 1 = 确认电容组断连，应立即关波并锁存 FAULT_CAP_DISC；0 = 正常
  */
 uint8_t Cap_CheckDisconnect_1ms(float vcap, float icap, float out_cmd)
 {

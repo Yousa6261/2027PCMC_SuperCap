@@ -25,6 +25,7 @@
 #define __POWER_FUNCTION_H__
 
 #include "main.h"
+#include "Board_Config.h"   /* AdcCh_t */
 
 /*
  * STM32G474 CCMRAM 段属性；对应段由 STM32G474xx_CCMRAM.ld 分配到 0x10000000，
@@ -133,9 +134,8 @@ struct Parameter
     float P_Chassis;  /* 底盘功率 = P_In − P_Cap（含超电变换器损耗，偏保守；CAN 回传取周期平均） */
 };
 
-/* 经标定和低通滤波后的五路物理量：
- * [0]=V_IN(V)  [1]=I_BAT(A)  [2]=I_L(A)  [3]=I_CAP(A)  [4]=V_CAP(V) */
-extern volatile float measure[5];
+/* 经标定和低通滤波后的五路物理量（下标见 Board_Config.h 的 AdcCh_t） */
+extern volatile float measure[ADC_CH_COUNT];
 extern volatile PCMC_Mode_t pcmc_mode;
 extern volatile struct Parameter Sampling;
 
