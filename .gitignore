@@ -1,0 +1,42 @@
+# 构建目录与编译产物
+build/
+cmake-build-*/
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.lss
+*.su
+*.d
+*.o
+*.obj
+compile_commands.json
+
+# 台架/实车测试日志与打包文件（体积大，不进 Git）
+*.csv
+*.log
+*.rar
+*.zip
+*.7z
+
+# STM32CubeMX 临时文件与本地 IDE / 代理目录
+mx.scratch
+.mxproject
+.vscode/
+.agents/
+.clangd
+.cache/
+
+# 保留 ST 工具链版本锁定配置
+!.settings/
+
+# Python 缓存（Doc/fit_loss.py 运行生成）
+__pycache__/
+*.py[cod]
+
+# 系统与编辑器临时文件
+*.bak
+*~
+Thumbs.db
+.DS_Store
