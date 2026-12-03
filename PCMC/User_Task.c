@@ -54,10 +54,9 @@ extern volatile uint32_t Dac_start;
 /* 统一安全停波出口：立即关四管 PWM、复位环路状态并切换状态机 */
 static CCM_FUNC void Sys_StopPwm(SysFault_t fault_code, SysState_t next_state)
 {
-    
-    HAL_HRTIM_WaveformOutputStop(&hhrtim1,
-        HRTIM_OUTPUT_TB1 | HRTIM_OUTPUT_TB2 |
-        HRTIM_OUTPUT_TD1 | HRTIM_OUTPUT_TD2);
+    /* 直接写 ODISR 关断四路输出（不经 HAL 句柄锁，保护动作不会因句柄占用被跳过）；空闲电平为低 */
+    HRTIM1->sCommonRegs.ODISR = HRTIM_OUTPUT_TB1 | HRTIM_OUTPUT_TB2 |
+                                HRTIM_OUTPUT_TD1 | HRTIM_OUTPUT_TD2;
     pwm_enabled = 0U;
     Dac_start   = 0U;
     PID_Reset(&P_loop);
@@ -444,7 +443,11 @@ CCM_FUNC void HAL_HRTIM_RegistersUpdateCallback(HRTIM_HandleTypeDef *hhrtim, uin
         float i_cap_pwr = PwrLim_Update(vin, measure[ADC_CH_IBAT], vcap, P_loop.OUT / g, cap_st.i_dis_max);
         float i_cap_hi  = (i_cap_pwr < cap_st.i_chg_max) ? i_cap_pwr : cap_st.i_chg_max;
         float i_hi      = clampf(i_cap_hi * g, -I_max, I_max);
-        float i_lo      = (i_hi < I_min) ? i_hi : I_min;
+        /* 电压环反向下限：不得超过当前允许的放电电流（母线欠压 / 只充电 / 电容低电量截止时为 0），最多 |I_min|，
+         * 防止禁止放电时电压环仍以 -0.5 A 向母线倒灌 */
+        float i_rev     = pwr_lim.i_dis_lim * g;
+        if (i_rev > -I_min) i_rev = -I_min;
+        float i_lo      = (i_hi < -i_rev) ? i_hi : -i_rev;
         PID_CAL(&P_loop, v_err, i_hi, i_lo);
 
         /* 3. 平均电流指令 + 前馈 → 更新 DAC4 锯齿波起点 */
