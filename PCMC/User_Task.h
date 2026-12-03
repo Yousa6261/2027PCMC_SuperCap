@@ -8,7 +8,7 @@
 #include "main.h"
 
 /* ---------------- 输入母线欠压 / 过压保护与恢复参数（1 kHz TIM6 判定） ---------------- */
-#define VIN_UVLO_TH              15.5f     /* 输入欠压关波阈值 (V) */
+#define VIN_UVLO_TH              16.5f     /* 输入欠压关波阈值 (V)（高于 16.0 V 充电归零点，杜绝空载满电 Boost 反向泄流悬停） */
 #define VIN_UVLO_MS              10U       /* 连续低于阈值 10 ms 触发停波 */
 #define VIN_OVP_TH               28.5f     /* 输入过压关波阈值 (V)（为动能回收留余量） */
 #define VIN_OVP_MS               3U        /* 连续高于阈值 3 ms 触发停波 */
@@ -45,7 +45,7 @@ typedef enum {
     FAULT_HW_HRTIM    = 1U,   /* HRTIM 硬件过流 / 过压保护（FLT1~5，详看 fault_src） */
     FAULT_CAP_SHORT   = 2U,   /* 电容侧软件短路（永久锁死） */
     FAULT_CAP_LOW_V   = 3U,   /* 电容电压 < 3.0 V 禁止同步启波（预充后自动恢复） */
-    FAULT_VIN_UV      = 4U,   /* 输入母线欠压 < 15.5 V（含裁判断电，自动恢复） */
+    FAULT_VIN_UV      = 4U,   /* 输入母线欠压 < 16.5 V（含裁判断电，自动恢复） */
     FAULT_VIN_OV      = 5U,   /* 输入母线过压 > 28.5 V（自动恢复） */
     FAULT_CAP_DISC    = 6U,   /* 电容组断连检测触发（永久锁死） */
     FAULT_UID_UNREG   = 7U,   /* 板卡 UID 未注册（安全锁死，录入 UID 前清故障无效） */

@@ -106,14 +106,14 @@ static const BoardProfile_t board_table[] =
         .can_tx_period_ms = 1U,            /* 回传周期 1 ms (1 kHz)；总线负载过高时可改 5U (200 Hz) 或 10U (100 Hz) */
         .p_set_fallback   = 45.0f,          /* CAN 断联保持最低安全功率 45 W */
         .i_in_max         = 12.5f,          /* 上车 6S 电池限流 12.5 A（台架 5 A 电源调试可先改 4.0f） */
-        /* 损耗补偿系数：按 Doc/超电功率标定流程.md 采集后，用 fit_loss.py 拟合输出替换本段并置 valid = 1U */
+        /* 损耗补偿系数（2026-12-03 板卡 #0 五份实测拟合定版，BB 二次项沿用同板 Buck 导通项防外推过冲） */
         .loss             = {
-            .p_board_w = 0.0f,
+            .p_board_w = 0.5579f,
             .c = {
-                [LOSS_CHG] = { [LOSS_BUCK] = { 0.0f, 0.0f, 0.0f }, [LOSS_BB] = { 0.0f, 0.0f, 0.0f } },
-                [LOSS_DIS] = { [LOSS_BUCK] = { 0.0f, 0.0f, 0.0f }, [LOSS_BB] = { 0.0f, 0.0f, 0.0f } },
+                [LOSS_CHG] = { [LOSS_BUCK] = { 0.8446f, -0.08415f, 0.016626f }, [LOSS_BB] = { 2.2063f, -0.00780f, 0.016600f } },
+                [LOSS_DIS] = { [LOSS_BUCK] = { 0.9434f,  0.28784f, 0.036011f }, [LOSS_BB] = { 2.6443f,  0.23442f, 0.036000f } },
             },
-            .valid = 0U,
+            .valid = 1U,
         },
     },
   

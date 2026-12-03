@@ -115,7 +115,7 @@ HAL_StatusTypeDef PowerControl_Init(void)
     return HAL_OK;
 }
 
-/* 软件输入欠压保护：V_IN < 15.5 V 连续 10 ms → 进可恢复等待态（适配裁判断底盘电） */
+/* 软件输入欠压保护：V_IN < 16.5 V 连续 10 ms → 进可恢复等待态（适配裁判断底盘电） */
 static inline void Under_Voltage(float Voltage)
 {
     static uint16_t uvlo_cnt = 0U;

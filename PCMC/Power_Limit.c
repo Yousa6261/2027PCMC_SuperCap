@@ -3,7 +3,7 @@
  * @brief   输入功率限制环实现（68 kHz 控制中断内调用，运行在 CCMRAM）
  *
  * 结构：P_lim     = min(P_set, I_in_max × V_IN) × 充电欠压降额 (18.5 → 16.0 V)
- *       i_dis_lim = dis_en × Cap 放电限流 × 放电欠压降额 (17.2 → 16.2 V) × 过压降额 (27.0 → 28.0 V)
+ *       i_dis_lim = dis_en × Cap 放电限流 × 放电欠压降额 (17.8 → 16.8 V) × 过压降额 (27.0 → 28.0 V)
  *       e         = (P_lim − P_in) / V_CAP            （误差折算到电容侧电流，带宽与电压无关）
  *       i_int    += ki × e                            （条件积分抗饱和：顶到跟踪天花板时停止向上积分）
  *       i_cap_lim = clamp(i_int + kp × e, −i_dis_lim, hi_out)
@@ -51,9 +51,9 @@ CCM_FUNC float PwrLim_Update(float vin, float ibat, float vcap, float i_cap_trac
     p_lim *= uv_chg;
     pwr_lim.p_lim = p_lim;
 
-    /* 2. 允许的最大放电电流 = 放电使能 × 电容低电量限流 × 放电欠压降额 (17.2 → 16.2 V) × 过压降额 (27 → 28 V)
-     *    - 17.2 V 以上保留 100% 放电能力应对突载暂降；
-     *    - ≤ 16.2 V 或 ≥ 28.0 V 时放电上限归零，当拍截断反向电流，外部断电时干净掉入 15.5 V UVLO */
+    /* 2. 允许的最大放电电流 = 放电使能 × 电容低电量限流 × 放电欠压降额 (17.8 → 16.8 V) × 过压降额 (27 → 28 V)
+     *    - 17.8 V 以上保留 100% 放电能力应对突载暂降；
+     *    - ≤ 16.8 V 或 ≥ 28.0 V 时放电上限归零，当拍截断反向电流，外部断电时干净掉入 16.5 V UVLO */
     float i_dis = 0.0f;
     if (pwr_lim.dis_en)
     {
@@ -88,3 +88,4 @@ CCM_FUNC float PwrLim_Update(float vin, float ibat, float vcap, float i_cap_trac
     pwr_lim.i_cap_lim = clampf(i_int + p_term, -i_dis, hi_out);
     return pwr_lim.i_cap_lim;
 }
+
